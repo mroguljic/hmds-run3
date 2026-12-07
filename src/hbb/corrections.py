@@ -113,7 +113,8 @@ def add_pileup_weight(weights: Weights, year: str, nPU):
     if not year == "2024":
         cset = correctionlib.CorrectionSet.from_file(get_pog_json("pileup", year))
     else:
-        pog_json_file = f"{package_path}/hbb/data/puWeights_2024.json"
+        # LUM POG weights for 2024 C-I (cms-griddata LUM/Run3-24CDEReprocessingFGHIPrompt-Summer24-NanoAODv15, 2026-04-15)
+        pog_json_file = f"{package_path}/hbb/data/puWeights_2024_CDEFGHI.json.gz"
         cset = correctionlib.CorrectionSet.from_file(pog_json_file)
 
     corr = {
@@ -122,12 +123,14 @@ def add_pileup_weight(weights: Weights, year: str, nPU):
         "2022EE": "Collisions2022_359022_362760_eraEFG_GoldenJson",
         "2023": "Collisions2023_366403_369802_eraBC_GoldenJson",
         "2023BPix": "Collisions2023_369803_370790_eraD_GoldenJson",
-        "2024": "Pileup",
+        "2024": "Collisions24_CDEFGHI_goldenJSON",
     }[year]
-    # evaluate and clip up to 4 to avoid large weights
-    values["nominal"] = ak_clip(cset[corr].evaluate(nPU, "nominal"), 0, 4)
-    values["up"] = ak_clip(cset[corr].evaluate(nPU, "up"), 0, 4)
-    values["down"] = ak_clip(cset[corr].evaluate(nPU, "down"), 0, 4)
+    for var in ("nominal", "up", "down"):
+        values[var] = cset[corr].evaluate(nPU, var)
+        # Clip up to 4 to avoid large weights. Not in 2024: the MC has few events at high pileup, so the
+        # up weights are large and clipping them loses ~9% of the normalization
+        if year != "2024":
+            values[var] = ak_clip(values[var], 0, 4)
 
     weights.add("pileup", values["nominal"], values["up"], values["down"])
 

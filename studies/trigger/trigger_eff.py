@@ -59,6 +59,7 @@ from scipy.stats import beta
 
 import hbb
 from hbb.common_vars import LUMI, NSV_MIN
+from hbb.pileup_update import PILEUP_COLUMNS, needs_update, update_pileup_weights
 
 YEAR = "2024"
 HBB_DIR = Path(hbb.__file__).parent
@@ -110,7 +111,11 @@ STACK_COLORS = ["#5790fc", "#f89c20", "#e42536", "#964a8b", "#7a21dd", "#9c9ca1"
 def _read_parquets(fs, files, columns):
     def one(f):
         names = pq.read_schema(f, filesystem=fs).names
-        df = pq.read_table(f, columns=[c for c in columns if c in names], filesystem=fs).to_pandas()
+        update = needs_update(names, YEAR)  # old skims: switch to the official pileup weights
+        cols = [*columns, *PILEUP_COLUMNS] if update else columns
+        df = pq.read_table(f, columns=[c for c in cols if c in names], filesystem=fs).to_pandas()
+        if update:
+            df = update_pileup_weights(df).drop(columns=PILEUP_COLUMNS)
         for c in df.columns:
             # parts where e.g. a column is all-None are written with a null type
             if df[c].dtype == object:

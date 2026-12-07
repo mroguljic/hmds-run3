@@ -179,6 +179,7 @@ class categorizer(SkimmerABC):
         "nLepSideBJet",
         "weight",
         "genWeight",
+        "Pileup_nTrueInt",
     )
 
     def __init__(
@@ -949,6 +950,8 @@ class categorizer(SkimmerABC):
 
         output_array = None
         if self._save_skim:
+            # also marks skims made with the official 2024 pileup weights (hbb.pileup_update)
+            pileup_variables = {} if isRealData else {"Pileup_nTrueInt": events.Pileup.nTrueInt}
 
             output_array = {
                 "event": events.event,
@@ -992,6 +995,7 @@ class categorizer(SkimmerABC):
                 "MET": met.pt,
                 "weight": nominal_weight,
                 "genWeight": gen_weight,
+                **pileup_variables,
                 **gen_variables,
                 **gen_jet_sr,
                 **egamma_trigger_booleans,
@@ -1033,6 +1037,7 @@ class categorizer(SkimmerABC):
                 "VBFPair_mjj": vbf_mjj,
                 "weight": nominal_weight,
                 "genWeight": gen_weight,
+                **pileup_variables,
             }
 
             if "v12" not in self._nano_version:
@@ -1163,6 +1168,7 @@ class categorizer(SkimmerABC):
                 **trigger_booleans,
                 "weight": nominal_weight_tt,
                 "genWeight": gen_weight,
+                **pileup_variables,
             }
             if "v12" not in self._nano_version:
                 output_array_tt.update(

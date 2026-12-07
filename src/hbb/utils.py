@@ -16,6 +16,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from coffea.analysis_tools import PackedSelection
 
+from hbb.pileup_update import PILEUP_COLUMNS, needs_update, update_pileup_weights
+
 P4 = {
     "eta": "Eta",
     "phi": "Phi",
@@ -185,6 +187,12 @@ def load_samples(
 
                 is_data = "data" in process
                 has_event_col = False
+                # old 2024 skims: replace the stored pileup weights with the official ones
+                update_pileup = not is_data and needs_update(
+                    pq.read_schema(file_list[0]).names, Path(data_dir).name
+                )
+                if update_pileup:
+                    columns_to_load = list(dict.fromkeys([*columns_to_load, "weight", *PILEUP_COLUMNS]))
                 if is_data and prescale > 1:
                     has_event_col = "event" in pq.read_schema(file_list[0]).names
                     if has_event_col and "event" not in columns_to_load:
@@ -221,6 +229,9 @@ def load_samples(
                 continue
 
             if "data" not in process:
+                if update_pileup:
+                    events = update_pileup_weights(events)
+
                 # For MC datasets, we need to normalize the weights
                 sum_genweights = get_sum_genweights(data_dir, dataset)
                 print(f"Using sum_genweights for {dataset}: {sum_genweights}")
