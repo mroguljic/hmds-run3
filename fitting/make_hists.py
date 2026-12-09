@@ -20,6 +20,7 @@ import hist
 import numpy as np
 import pyarrow.parquet as pq
 import uproot
+from scale_factors import SF_COLUMNS, ScaleFactors, is_sf_syst
 
 from hbb import utils
 from hbb.common_vars import NSV_MIN
@@ -133,7 +134,9 @@ def check_inputs(
                 continue
 
             weight_cols = [
-                syst for syst in systs_for_proc if variation == "nominal" and syst != "nominal"
+                syst
+                for syst in systs_for_proc
+                if variation == "nominal" and syst != "nominal" and not is_sf_syst(syst)
             ]
 
             for dataset in datasets:
@@ -180,7 +183,7 @@ def check_inputs(
 
 
 def fill_binned_histogram(
-    h, events, region_key, setup, bin_branch="FatJet0_pt", weight_syst="nominal"
+    h, events, region_key, setup, bin_branch="FatJet0_pt", weight_syst="nominal", scale_factors=None
 ):
     for process_name, data in events.items():
         is_data = "data" in process_name.lower()
@@ -200,6 +203,8 @@ def fill_binned_histogram(
         else:
             # load_samples already calculated finalWeight (weight / sum_genWeight)
             weight_val = data["finalWeight"].astype(float)
+
+        cat_weights = {}  # category -> weight including the scale factors (default: weight_val)
 
         # --- 2. VARIABLE EXTRACTION ---
         var_col = setup["observable"]["branch_name"]
@@ -273,6 +278,20 @@ def fill_binned_histogram(
                 "fail": pre_selection & (TQCD > 0.075) & (TQCD < 0.6) & (nSV > NSV_MIN),
                 "inclusive": pre_selection,
             }
+            if scale_factors is not None and not is_data:
+                no_nsv_cut = {
+                    "pass": pre_selection & (TQCD < 0.075),
+                    "fail": pre_selection & (TQCD > 0.075) & (TQCD < 0.6),
+                }
+                sf = scale_factors.weights(
+                    process_name,
+                    data,
+                    no_nsv_cut,
+                    weight_val.to_numpy(),
+                    setup["categories"][region_key]["bins"],
+                    syst=weight_syst,
+                )
+                cat_weights = {cat: weight_val * w for cat, w in sf.items()}
 
         # --- 4. FILLING ---
         for category, selection in selection_dict.items():
@@ -282,7 +301,7 @@ def fill_binned_histogram(
                     bin_data[selection],  # using dynamic bin data here
                     category=category,
                     genflavor=genflavordata[selection],
-                    weight=weight_val[selection],
+                    weight=cat_weights.get(category, weight_val)[selection],
                 )
     return h
 
@@ -381,6 +400,11 @@ def main(args):
         # Only processes that are actually fitted with shape systematics need the non-nominal passes.
         systematics_processes = setup.get("systematics_processes")
 
+        # Data/MC scale factors, applied to the same processes
+        scale_factors = None
+        if region_to_load == "signal-all" and setup.get("scale_factors"):
+            scale_factors = ScaleFactors(args.year, setup["scale_factors"])
+
         obs_name = setup["observable"]["name"]  # e.g., "msd"
 
         output_root = Path(args.outdir) / f"fitting_{args.year}_{region_key}_{obs_name}.root"
@@ -435,6 +459,8 @@ def main(args):
         obs_branch = setup["observable"]["branch_name"]
         if obs_branch not in cols:
             cols.append(obs_branch)
+        if scale_factors is not None:
+            cols += [c for c in SF_COLUMNS if c not in cols]
 
         # ------------------------------------------------------------------
         # Build loose PyArrow row filters from the setup config.
@@ -490,7 +516,9 @@ def main(args):
                 # Weight-based systematics are extra columns in the nominal parquet
                 # Load those columns so the fill can actually read them
                 weight_syst_cols = [
-                    syst for syst in systs_for_proc if variation == "nominal" and syst != "nominal"
+                    syst
+                    for syst in systs_for_proc
+                    if variation == "nominal" and syst != "nominal" and not is_sf_syst(syst)
                 ]
 
                 hists = {
@@ -532,6 +560,11 @@ def main(args):
                                 setup,
                                 bin_branch=bin_branch,
                                 weight_syst=weight_syst,
+                                scale_factors=(
+                                    scale_factors
+                                    if process in (systematics_processes or [])
+                                    else None
+                                ),
                             )
                     # Memory management within dataset loop
                     del events

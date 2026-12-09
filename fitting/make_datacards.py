@@ -33,7 +33,7 @@ ROOT.gROOT.SetBatch(True)
 warnings.filterwarnings("ignore")
 rl.util.install_roofit_helpers()
 
-lumi_err = {"2022": 1.01, "2023": 1.02, "2024": 1.02}  # 2024: TODO get official CMS value
+lumi_err = {"2022": 1.01, "2023": 1.02, "2024": 1.016}  # 2024: CMS-DP-2026-003 (preliminary)
 eps = 0.001
 # Barlow-Beeston-lite threshold on the effective number of background MC events
 # per bin (same meaning and default as Combine's autoMCStats threshold).
@@ -110,6 +110,10 @@ def rhalphabet(args):
     do_systematics = config.get("do_systematics", False)
     syst_map = {}
 
+    # Normalization uncertainties given directly in the setup: {nuisance: {process: lnN}}
+    norm_systs = config.get("norm_systematics", {})
+    norm_pars = {name: rl.NuisanceParameter(name, "lnN") for name in norm_systs}
+
     if do_systematics:
         # --- A. Experimental Systematics (from sys_dict) ---
         # Experimental systematics are declared "shape": these are per-bin template
@@ -124,6 +128,9 @@ def rhalphabet(args):
             "UES": rl.NuisanceParameter(f"CMS_ues_j_{year}", "shape"),
             "ISRPartonShower": rl.NuisanceParameter("ISRPartonShower", "shape"),
             "FSRPartonShower": rl.NuisanceParameter("FSRPartonShower", "shape"),
+            "triggerSF": rl.NuisanceParameter(f"CMS_HMDS_trigger_{year}", "shape"),
+            "nSVSF": rl.NuisanceParameter(f"CMS_HMDS_nSV_{year}", "shape"),
+            "antiQCDSF": rl.NuisanceParameter(f"CMS_HMDS_antiQCD_{year}", "shape"),
             "MuonPTScale": rl.NuisanceParameter(f"CMS_scale_m_{year}", "shape"),
             "MuonPTRes": rl.NuisanceParameter(f"CMS_res_m_{year}", "shape"),
             "btagSFb": rl.NuisanceParameter(f"CMS_btagSFb_{year}", "shape"),
@@ -158,6 +165,12 @@ def rhalphabet(args):
 
         # Combine all available systematics into one map
         all_available = {**available_exp_systs, **theory_systs}
+
+        # Systematics whose templates are too noisy for a per-bin effect (pileup: a few MC events with
+        # large weights) enter as one lnN per process, from the yield summed over pT bins and pass + fail
+        pooled_systs = config.get("pooled_norm_systematics", [])
+        for name in pooled_systs:
+            all_available[name] = rl.NuisanceParameter(all_available[name].name, "lnN")
 
         # Pull active list from JSON config
         active_list = config.get("active_systematics", [])
@@ -303,11 +316,21 @@ def rhalphabet(args):
                     sample = rl.TemplateSample(ch.name + "_" + proc_name, stype, templ)
 
                     # Apply Luminosity
+                    # The SR fit is 2024-only: full uncertainty, not scaled to the share of 2022-2024
                     sample.setParamEffect(
-                        sys_lumi_uncor, lumi_err[year[:4]] ** (LUMI[year[:4]] / LUMI["2022-2024"])
+                        sys_lumi_uncor,
+                        (
+                            lumi_err[year[:4]]
+                            if analysis == "sr"
+                            else lumi_err[year[:4]] ** (LUMI[year[:4]] / LUMI["2022-2024"])
+                        ),
                     )
 
                     if do_systematics:
+                        for norm_name, effects in norm_systs.items():
+                            if proc_name in effects:
+                                sample.setParamEffect(norm_pars[norm_name], effects[proc_name])
+
                         # 1. MC statistical uncertainties: added per bin after the
                         # sample loop, see below.
 
@@ -317,7 +340,27 @@ def rhalphabet(args):
                             k: v
                             for k, v in syst_map.items()
                             if not k.startswith(("pdf_", "scale_", "isr_", "fsr_"))
+                            and k not in pooled_systs
                         }
+
+                        for syst_name in pooled_systs:
+                            if syst_name not in syst_map:
+                                continue
+                            total = {
+                                s: sum(
+                                    get_merged_template(
+                                        infile_path, info["components"], r, i + 1, cat, msd, syst=s
+                                    )[0].sum()
+                                    for r in regions
+                                    for i in range(len(ptbins) - 1)
+                                )
+                                for s in ("nominal", f"{syst_name}Up", f"{syst_name}Down")
+                            }
+                            sample.setParamEffect(
+                                syst_map[syst_name],
+                                total[f"{syst_name}Up"] / total["nominal"],
+                                total[f"{syst_name}Down"] / total["nominal"],
+                            )
 
                         add_systematics(
                             sample,

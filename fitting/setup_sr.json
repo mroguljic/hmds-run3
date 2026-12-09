@@ -10,8 +10,26 @@
     "do_muon_CR": false,
     "active_systematics": [
         "JES", "JER", "UES",
-        "pileup", "ISRPartonShower", "FSRPartonShower"
+        "pileup", "ISRPartonShower", "FSRPartonShower",
+        "triggerSF", "nSVSF", "antiQCDSF"
     ],
+
+    "pooled_norm_systematics": ["pileup"],
+
+    "scale_factors": ["triggerSF", "nSVSF", "antiQCDSF"],
+
+    "norm_systematics": {
+        "CMS_HMDS_top_norm": {"ttbar": 1.2, "singlet": 1.2},
+        "CMS_HMDS_Vjets_norm": {
+            "Wjets": 1.2, "EWKW": 1.2, "Zjetsbb": 1.2, "Zjetsc": 1.2, "Zjetslight": 1.2,
+            "EWKZbb": 1.2, "EWKZc": 1.2, "EWKZlight": 1.2
+        },
+        "CMS_HMDS_VV_norm": {"VV": 1.2},
+        "CMS_HMDS_bveto_2024": {
+            "HMDS": 1.02, "VV": 1.02, "Wjets": 1.02, "EWKW": 1.02, "Zjetsbb": 1.02, "Zjetsc": 1.02,
+            "Zjetslight": 1.02, "EWKZbb": 1.02, "EWKZc": 1.02, "EWKZlight": 1.02
+        }
+    },
 
     "systematics_processes": [
         "Signal", "ttbar", "singlet", "VV", "Wjets", "Zjets", "EWKW", "EWKZ"
